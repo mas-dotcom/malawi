@@ -18,17 +18,19 @@ const GH_TOKEN = process.env.GH_TOKEN || "";
 const API_BASE = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_PATH}`;
 
 async function ghGetFile() {
-  const r = await fetch(`${API_BASE}?ref=${encodeURIComponent(GH_BRANCH)}`, {
-    headers: {
-      Authorization: `token ${GH_TOKEN}`,
-      Accept: "application/vnd.github+json",
-    },
-  });
-  if (r.status === 404) return { sha: null, content: null };
-  if (!r.ok) throw new Error(`GitHub GET ${r.status}: ${await r.text()}`);
-  const j = await r.json();
-  const content = Buffer.from(j.content, "base64").toString("utf-8");
-  return { sha: j.sha, content };
+  // sha comes from the directory listing (works for files of any size);
+  // content comes from the raw media type (works up to 100 MB, unlike the 1 MB JSON limit).
+  const dir = GH_PATH.split("/").slice(0, -1).join("/");
+  const name = GH_PATH.split("/").pop();
+  const h = { Authorization: `token ${GH_TOKEN}`, Accept: "application/vnd.github+json" };
+  const lr = await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${dir}?ref=${encodeURIComponent(GH_BRANCH)}`, { headers: h });
+  if (lr.status === 404) return { sha: null, content: null };
+  if (!lr.ok) throw new Error(`GitHub LIST ${lr.status}: ${await lr.text()}`);
+  const entry = (await lr.json()).find((e) => e.name === name);
+  if (!entry) return { sha: null, content: null };
+  const rr = await fetch(`${API_BASE}?ref=${encodeURIComponent(GH_BRANCH)}`, { headers: { ...h, Accept: "application/vnd.github.raw+json" } });
+  if (!rr.ok) throw new Error(`GitHub GET ${rr.status}: ${await rr.text()}`);
+  return { sha: entry.sha, content: await rr.text() };
 }
 
 async function ghPutFile(newContent, sha) {
